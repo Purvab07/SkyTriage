@@ -37,12 +37,12 @@ Role: Label = what the model predicts. Feature = a model input. Key = used to lo
 
 - Predict: ATA chapter (first 2 digits of JASCCode).
 - Main classifier input: Discrepancy only, because that is all a user pastes at triage time.
-- Risk / ranking inputs: aircraft make/model, total time, total cycles, stage of operation, how discovered, nature of condition.
+- Risk / ranking inputs (planned, not used yet): aircraft make/model, total time, total cycles, stage of operation, how discovered, nature of condition.
 - Never inputs: serial number, tail number, control number, submitter type, dates.
 
 ## Findings that change the design
 
-- **The data is about airliners, not trainers.** About 96% of reports are Boeing, Airbus, Bombardier/CRJ, Embraer and similar types; 93% come from submitter type A. Only about 7,500 reports (4%) are other makes, mostly business jets (Citation 680A/560XL), helicopters and turboprops. Typical trainers (172, PA-28, PA-44, SR2x, DA4x) have about 800 reports in three years. Similar-case search and trend detection will be thin for flight schools; AD matching is unaffected.
+- **The data is about airliners, not trainers.** About 96% of reports are Boeing, Airbus, Bombardier/CRJ, Embraer and similar types; 93% come from submitter type A. Only about 7,500 reports (4%) are other makes, mostly business jets (Citation 680A/560XL), helicopters and turboprops. Typical trainers (172, PA-28, PA-44, SR2x, DA4x) have about 800 reports in three years. Similar-case search and trend detection (both planned) will be thin for flight schools; AD matching is unaffected.
 - **The fix is usually in the text.** About 60% of discrepancies contain repair words (replaced, repaired, R&R, corrective action). There's no separate corrective-action column, so the fix must be extracted from Discrepancy. Good news for "why flagged" precedents.
 - **Heavy class imbalance.** ATA 53 (fuselage) is 38% of all reports; 33 (lights), 52 (doors), 57 (wings) and 25 (equipment/furnishings) follow. Report macro-F1 and per-class recall, not accuracy.
 - **Label granularity.** 486 distinct JASC codes, 51 ATA chapters. Predict the chapter first; treat the full 4-digit code as a stretch goal.

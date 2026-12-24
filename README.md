@@ -1,6 +1,6 @@
 # SkyTriage
 
-**AI-assisted defect triage for aviation maintenance.** Paste a mechanic's defect write-up and SkyTriage predicts which aircraft system it belongs to, with a confidence score you can trust and a short list of alternatives when it is unsure.
+**AI-assisted defect triage for aviation maintenance.** Paste a mechanic's defect write-up and SkyTriage predicts which aircraft system it belongs to, with a calibrated confidence score, the words that drove the answer, and a short list of alternatives when it is unsure.
 
 Built on 185,520 real FAA Service Difficulty Reports (2024 to 2026).
 
@@ -12,15 +12,20 @@ Built on 185,520 real FAA Service Difficulty Reports (2024 to 2026).
 
 ## Why this project
 
-Maintenance teams describe defects in free text full of shorthand ("MLG ACTR LKG AT FWD FITTING"). Turning that into structured, searchable knowledge is slow and manual. SkyTriage is a decision-support system that will combine:
+Maintenance teams describe defects in free text full of shorthand ("MLG ACTR LKG AT FWD FITTING"). Turning that into structured, searchable knowledge is slow and manual. SkyTriage is a decision-support system for that job.
+
+**Working now**
 
 - **Classification:** which aircraft system (ATA chapter) is affected
 - **Calibrated uncertainty:** how far to trust each prediction, and what else it could be
 - **Word-level explanations:** which words in the report drove the prediction
-- **Similar-case retrieval:** has this happened before, and what fixed it *(in progress)*
-- **AD compliance checks:** which Airworthiness Directives may apply to a specific aircraft *(planned)*
-- **Trend detection:** which problems are becoming more common *(planned)*
-- **Verified explanations:** every flag explained in plain English, checked against its evidence *(planned)*
+
+**Planned**
+
+- **Similar-case retrieval:** has this happened before, and what fixed it
+- **AD compliance checks:** which Airworthiness Directives may apply to a specific aircraft
+- **Trend detection:** which problems are becoming more common
+- **Verified explanations:** every flag explained in plain English, checked against its evidence
 
 ## Results so far
 
@@ -53,7 +58,7 @@ The raw model was overconfident. Temperature scaling cut calibration error by 73
 | 90% | 90.9% | 1.00 |
 | **95%** | **94.3%** | **1.12** |
 
-At 90% the sets collapsed to single answers because accuracy already exceeded the target, so the system uses 95%: most reports get one confident answer, and uncertain ones get a short "could also be" list. The small shortfall against 95% reflects drift between 2025 and 2026 reports and could be reduced by periodic recalibration.
+At 90% the sets collapsed to single answers because accuracy already exceeded the target, so the system uses 95%: most reports get one confident answer, and uncertain ones get a short "could also be" list. The small shortfall against 95% may come from drift between 2025 and 2026 reports, which could be reduced by periodic recalibration.
 
 ## Try it
 
@@ -115,14 +120,14 @@ curl -X POST http://localhost:8000/v1/classify \
 }
 ```
 
-This example also shows a limitation. The write-up mentions a main landing gear (MLG) actuator, so Landing Gear is a plausible answer too, but `HYD` pulls the model firmly towards Hydraulic Power. `influential_words` makes that visible to the person checking the result.
+This example also shows a limitation. The write-up mentions a main landing gear (MLG) actuator, so Landing Gear is a plausible answer too, but `HYD` pulls the model firmly towards Hydraulic Power. `influential_words` makes that visible to the person checking the result. The demo page highlights these words and also re-runs the report without the strongest one: without `HYD`, the answer changes to Doors at only 37%.
 
 `confident` is true only when there is a single candidate and its calibrated probability clears the cascade threshold (0.85). Later, low-confidence cases will be routed to deeper analysis instead of the fast path.
 
 ## How it works
 
 ```
-FAA SDR CSVs ─► ingest + clean + validate ─► Postgres (185,520 reports) + Parquet
+FAA SDR CSVs ─► ingest + clean + validate ─► Parquet (185,520 reports), optionally Postgres
                                                     │
                                          time-based split (no future leakage)
                                                     │
@@ -130,13 +135,13 @@ FAA SDR CSVs ─► ingest + clean + validate ─► Postgres (185,520 reports) 
                                                     │
                                      versioned model bundle (models/*.joblib + metadata)
                                                     │
-                       FastAPI  POST /v1/classify ─► demo page / API clients
+                       FastAPI  POST /v1/classify ─► prediction + influential words ─► demo page / API clients
 ```
 
 ## Key design decisions
 
 - **Time-based evaluation, not random splits.** In real use the model always sees future reports. A random split lets it peek at reports from the same week and inflates scores.
-- **Each data slice has one job.** Training data fits the model, the first half of the tuning period fits the temperature, the second half fits the conformal threshold, and 2026 data is used once for final scores.
+- **Each data slice has one job.** Training data fits the model, the first half of the tuning period fits the temperature, the second half fits the conformal threshold, and 2026 data is only used for scoring.
 - **Features vs. keys.** Serial and tail numbers are never model inputs (that would memorize aircraft instead of learning patterns). They are kept as keys for AD effectivity and repeat-defect detection. Part name and condition are kept out of the classifier because they leak the label.
 - **Bad values are blanked, not dropped.** 80 reports claim impossible flight hours; the value is cleared and logged, but the rest of each report is kept.
 - **Idempotent ingestion.** Re-running the pipeline never creates duplicates.
@@ -165,9 +170,10 @@ Covers cleaning and validation rules, cross-file de-duplication, time-split leak
 app/         FastAPI service: routes, schemas, services
 pipelines/   Data ingestion and cleaning
 ml/          Training, calibration, conformal prediction, explanations, model bundle
-eval/        Evaluation and reports (eval/reports/ holds every run's results)
+eval/        Evaluation code and saved reports from key training runs
 tests/       Unit and integration tests
-docs/        Data notes
+infra/       Dockerfile for the API
+docs/        Data notes and demo screenshot
 ```
 
 ## Roadmap
