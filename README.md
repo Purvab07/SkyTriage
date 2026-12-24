@@ -6,8 +6,6 @@ Built on 185,520 real FAA Service Difficulty Reports (2024 to 2026).
 
 > **Advisory only.** SkyTriage never replaces the official Airworthiness Directive, approved maintenance data, or a certified mechanic's judgement.
 
-<!-- Add a screenshot of the demo page here: ![SkyTriage demo](docs/demo.png) -->
-
 ---
 
 ## Why this project
@@ -16,6 +14,7 @@ Maintenance teams describe defects in free text full of shorthand ("MLG ACTR LKG
 
 - **Classification:** which aircraft system (ATA chapter) is affected
 - **Calibrated uncertainty:** how far to trust each prediction, and what else it could be
+- **Word-level explanations:** which words in the report drove the prediction
 - **Similar-case retrieval:** has this happened before, and what fixed it *(in progress)*
 - **AD compliance checks:** which Airworthiness Directives may apply to a specific aircraft *(planned)*
 - **Trend detection:** which problems are becoming more common *(planned)*
@@ -34,6 +33,8 @@ All numbers are on **2026 reports the model never saw** (time-based split: train
 
 Macro-F1 weights every aircraft system equally, so it exposes weaker performance on rare systems that accuracy hides. Fuselage alone is 38% of reports.
 
+This baseline is refitted on the training and tuning periods. The calibrated model behind the API is trained on the training period only, because calibration needs the tuning period, and scores 90.9% accuracy on the same test reports.
+
 ### Calibration
 
 | | Expected Calibration Error (lower is better) |
@@ -50,23 +51,23 @@ The raw model was overconfident. Temperature scaling cut calibration error by 73
 | 90% | 90.9% | 1.00 |
 | **95%** | **94.3%** | **1.12** |
 
-At 90% the sets collapsed to single answers because accuracy already exceeded the target, so the system uses 95%: most reports get one confident answer, and uncertain ones get a short "could also be" list. The small shortfall against 95% reflects drift between 2025 and 2026 reports and is handled by periodic recalibration.
+At 90% the sets collapsed to single answers because accuracy already exceeded the target, so the system uses 95%: most reports get one confident answer, and uncertain ones get a short "could also be" list. The small shortfall against 95% reflects drift between 2025 and 2026 reports and could be reduced by periodic recalibration.
 
 ## Try it
 
+You need Python 3.12. The demo does not need a database, Docker or a `.env` file.
+
 ```bash
-# 1. Setup (Python 3.12, Docker Desktop running)
+# 1. Setup
+git clone https://github.com/Purvab07/SkyTriage.git && cd SkyTriage
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev,ml]"
-cp .env.example .env
-docker compose up -d db redis
+pip install -e ".[dev]" scikit-learn
 
-# 2. Data: download yearly SDR CSVs from https://www.faa.gov/av-info/download_SDR
-#    into data/raw/ as SDR-2024.csv, SDR-2025.csv, ...
-python -m pipelines.ingest_sdr
+# 2. Data: download the yearly SDR CSVs from https://www.faa.gov/av-info/download_SDR
+#    into data/raw/ as SDR-2024.csv, SDR-2025.csv and SDR-2026.csv, then clean them
+python -m pipelines.ingest_sdr --no-db
 
-# 3. Train
-python -m ml.train_baseline
+# 3. Train (about a minute on a recent MacBook)
 python -m ml.train_calibrated --conformal-alpha 0.05
 
 # 4. Run
@@ -75,6 +76,8 @@ uvicorn app.main:app --reload
 
 - Demo page: http://localhost:8000/demo
 - Interactive API docs: http://localhost:8000/docs
+
+**Optional:** to load the reports into Postgres as well, start Docker Desktop, run `docker compose up -d db`, then run `python -m pipelines.ingest_sdr` without `--no-db`. To reproduce the baseline comparison, run `python -m ml.train_baseline`.
 
 ### API example
 
@@ -86,14 +89,22 @@ curl -X POST http://localhost:8000/v1/classify \
 
 ```json
 {
-  "top": {"chapter": "32", "name": "Landing Gear", "probability": 0.93},
-  "prediction_set": [{"chapter": "32", "name": "Landing Gear", "probability": 0.93}],
+  "top": {"chapter": "29", "name": "Hydraulic Power", "probability": 0.9826},
+  "prediction_set": [{"chapter": "29", "name": "Hydraulic Power", "probability": 0.9826}],
   "coverage_target": 0.95,
   "confident": true,
-  "model_version": "20261114-021636",
+  "influential_words": [
+    {"word": "HYD", "influence": 14.49},
+    {"word": "LEAKING", "influence": 1.83},
+    {"word": "REPLACED", "influence": 0.71},
+    {"word": "MLG", "influence": 0.25}
+  ],
+  "model_version": "20261224-130959",
   "advisory": "Advisory only. Confirm with the official AD, approved maintenance data and a certified mechanic before acting."
 }
 ```
+
+This example also shows a limitation. The write-up mentions a main landing gear (MLG) actuator, so Landing Gear is a plausible answer too, but `HYD` pulls the model firmly towards Hydraulic Power. `influential_words` makes that visible to the person checking the result.
 
 `confident` is true only when there is a single candidate and its calibrated probability clears the cascade threshold (0.85). Later, low-confidence cases will be routed to deeper analysis instead of the fast path.
 
@@ -118,6 +129,7 @@ FAA SDR CSVs ─► ingest + clean + validate ─► Postgres (185,520 reports) 
 - **Features vs. keys.** Serial and tail numbers are never model inputs (that would memorize aircraft instead of learning patterns). They are kept as keys for AD effectivity and repeat-defect detection. Part name and condition are kept out of the classifier because they leak the label.
 - **Bad values are blanked, not dropped.** 80 reports claim impossible flight hours; the value is cleared and logged, but the rest of each report is kept.
 - **Idempotent ingestion.** Re-running the pipeline never creates duplicates.
+- **Explanations by leaving words out.** Each word is removed in turn and the report is re-scored. A word's influence is how much the winner's lead over the runner-up shrinks. It needs no extra model, but it tests one word at a time, so it can miss words that only matter together.
 - **Portable model artifacts.** The model bundle class lives in its own module, so saved models load in any process. A regression test trains from the command line and loads in another process to keep it that way.
 - **Fail clearly.** A missing or unreadable model returns a 503 with instructions, not a crash.
 
@@ -130,21 +142,21 @@ FAA Service Difficulty Reports, public yearly downloads. About 96% of reports co
 ## Testing
 
 ```bash
-pytest                      # 55 tests
-pytest --cov=app --cov=pipelines --cov=ml --cov=eval --cov-report=term-missing
+ruff check .
+pytest                      # 58 tests
 ```
 
-Covers cleaning and validation rules, cross-file de-duplication, time-split leakage, calibration and conformal maths, end-to-end training on a small synthetic dataset, the API (success, low confidence, invalid input, missing model), and an idempotent database load against a throwaway table. Database tests skip automatically when Postgres is not running.
+Covers cleaning and validation rules, cross-file de-duplication, time-split leakage, calibration and conformal maths, word influence, end-to-end training on a small synthetic dataset, the API (success, low confidence, invalid input, missing model), and an idempotent database load against a throwaway table. The database test skips automatically when Postgres is not running. GitHub Actions runs lint and tests on every push to `main` and on pull requests.
 
 ## Project structure
 
 ```
 app/         FastAPI service: routes, schemas, services
 pipelines/   Data ingestion and cleaning
-ml/          Training, calibration, conformal prediction, model bundle
+ml/          Training, calibration, conformal prediction, explanations, model bundle
 eval/        Evaluation and reports (eval/reports/ holds every run's results)
 tests/       Unit and integration tests
-docs/        Data notes and design decisions
+docs/        Data notes
 ```
 
 ## Roadmap
@@ -153,6 +165,8 @@ docs/        Data notes and design decisions
 - [x] Baseline classifier with time-based evaluation
 - [x] Temperature-scaling calibration and conformal prediction sets
 - [x] `/v1/classify` API and demo page
+- [x] Word-level explanations in the API
+- [ ] Highlight influential words on the demo page
 - [ ] Shorthand normalization, measured against the baseline
 - [ ] Similar-case search (hybrid keyword + embedding retrieval, effectivity filter)
 - [ ] AD ingestion and effectivity rule parsing
