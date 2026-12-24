@@ -35,6 +35,11 @@ class ChapterOption(BaseModel):
     probability: float = Field(ge=0, le=1, description="Calibrated probability")
 
 
+class WordInfluence(BaseModel):
+    word: str = Field(description="A word from the write-up")
+    influence: float = Field(description="How much the winner's lead shrinks without this word")
+
+
 class ClassifyResponse(BaseModel):
     top: ChapterOption = Field(description="The most likely aircraft system")
     prediction_set: list[ChapterOption] = Field(
@@ -45,6 +50,9 @@ class ClassifyResponse(BaseModel):
     confident: bool = Field(
         description="True when the set has one answer and the probability is above "
         "the cascade threshold, i.e. safe for the fast path."
+    )
+    influential_words: list[WordInfluence] = Field(
+        description="Words that most support the top answer, strongest first"
     )
     model_version: str
     advisory: str = ADVISORY

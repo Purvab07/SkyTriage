@@ -25,6 +25,9 @@ class FakeModel:
             "prediction_set": self.options, "coverage_target": 0.95,
         } for _ in texts]
 
+    def explain(self, text):
+        return [{"word": "ACTUATOR", "influence": 2.5}]
+
 
 SURE = [{"chapter": "32", "name": "Landing Gear", "probability": 0.93}]
 UNSURE = [
@@ -52,6 +55,7 @@ def test_confident_prediction(client_with):
     assert body["confident"] is True
     assert body["model_version"] == "test-v1"
     assert "Advisory only" in body["advisory"]
+    assert body["influential_words"] == [{"word": "ACTUATOR", "influence": 2.5}]
 
 
 def test_unsure_prediction_lists_alternatives_and_is_not_confident(client_with):

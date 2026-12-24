@@ -14,6 +14,7 @@ from sklearn.pipeline import Pipeline
 
 from ml.calibrate import softmax
 from ml.datasets import ata_name
+from ml.explain import word_influences
 
 
 @dataclass
@@ -32,6 +33,10 @@ class CalibratedClassifier:
 
     def predict_proba(self, texts: list[str]) -> np.ndarray:
         return softmax(self.pipeline.decision_function(texts) / self.temperature)
+
+    def explain(self, text: str, top_n: int = 5) -> list[dict]:
+        """The words that most support the predicted chapter, strongest first."""
+        return word_influences(self.pipeline.decision_function, text, top_n)
 
     def predict(self, texts: list[str]) -> list[dict]:
         """For each text: top chapter, calibrated probability, and the conformal set."""

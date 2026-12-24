@@ -12,7 +12,7 @@ from pathlib import Path
 import joblib
 
 from app.config import settings
-from app.schemas.triage import ChapterOption, ClassifyResponse
+from app.schemas.triage import ChapterOption, ClassifyResponse, WordInfluence
 
 
 class ModelNotAvailableError(RuntimeError):
@@ -36,6 +36,7 @@ class ClassifierService:
             prediction_set=options,
             coverage_target=result["coverage_target"],
             confident=len(options) == 1 and top.probability >= self.confidence_threshold,
+            influential_words=[WordInfluence(**w) for w in self.model.explain(text)],
             model_version=self.model_version,
         )
 
