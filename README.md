@@ -6,6 +6,8 @@ Built on 185,520 real FAA Service Difficulty Reports (2024 to 2026).
 
 > **Advisory only.** SkyTriage never replaces the official Airworthiness Directive, approved maintenance data, or a certified mechanic's judgement.
 
+![SkyTriage demo: a prediction with the words that drove it](docs/demo.png)
+
 ---
 
 ## Why this project
@@ -61,7 +63,7 @@ You need Python 3.12. The demo does not need a database, Docker or a `.env` file
 # 1. Setup
 git clone https://github.com/Purvab07/SkyTriage.git && cd SkyTriage
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]" scikit-learn
+pip install -e ".[dev]" scikit-learn==1.10.0
 
 # 2. Data: download the yearly SDR CSVs from https://www.faa.gov/av-info/download_SDR
 #    into data/raw/ as SDR-2024.csv, SDR-2025.csv and SDR-2026.csv, then clean them
@@ -78,6 +80,15 @@ uvicorn app.main:app --reload
 - Interactive API docs: http://localhost:8000/docs
 
 **Optional:** to load the reports into Postgres as well, start Docker Desktop, run `docker compose up -d db`, then run `python -m pipelines.ingest_sdr` without `--no-db`. To reproduce the baseline comparison, run `python -m ml.train_baseline`.
+
+### Run with Docker
+
+Train the model first (steps 1 to 3 above). It is too large for GitHub, so the container reads it from your `models/` folder.
+
+```bash
+docker build -f infra/Dockerfile.api -t skytriage .
+docker run --rm -p 8000:8000 -v "$(pwd)/models:/srv/models:ro" skytriage
+```
 
 ### API example
 
@@ -165,8 +176,7 @@ docs/        Data notes
 - [x] Baseline classifier with time-based evaluation
 - [x] Temperature-scaling calibration and conformal prediction sets
 - [x] `/v1/classify` API and demo page
-- [x] Word-level explanations in the API
-- [ ] Highlight influential words on the demo page
+- [x] Word-level explanations in the API and on the demo page
 - [ ] Shorthand normalization, measured against the baseline
 - [ ] Similar-case search (hybrid keyword + embedding retrieval, effectivity filter)
 - [ ] AD ingestion and effectivity rule parsing
