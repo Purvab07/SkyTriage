@@ -194,6 +194,75 @@
             margin: 10px 0 0;
         }
 
+        .why {
+            margin-top: 18px;
+            padding-top: 16px;
+            border-top: 1px solid var(--line);
+        }
+
+        .why h3 {
+            margin: 0 0 6px;
+            font-size: 16px;
+        }
+
+        .why p {
+            margin: 0 0 10px;
+        }
+
+        .report {
+            padding: 12px;
+            background: var(--bg);
+            border-radius: 8px;
+            font: 14px/1.9 ui-monospace, Menlo, monospace;
+            text-transform: uppercase;
+            overflow-wrap: anywhere;
+        }
+
+        .report mark {
+            color: inherit;
+            padding: 2px 5px;
+            border-radius: 4px;
+        }
+
+        .strong { background: #ffc94d; font-weight: 700; }
+        .some { background: #ffe5a6; }
+        .slight { background: #fff5db; }
+
+        .words {
+            list-style: none;
+            margin: 12px 0;
+            padding: 0;
+        }
+
+        .words li {
+            display: grid;
+            grid-template-columns: minmax(90px, 150px) 1fr 80px;
+            gap: 10px;
+            align-items: center;
+            margin: 6px 0;
+        }
+
+        .words .word {
+            font: 600 13px ui-monospace, Menlo, monospace;
+            text-transform: uppercase;
+            overflow-wrap: anywhere;
+        }
+
+        .words .bar { background: var(--bg); }
+        .words .bar>span { background: #e0a100; }
+
+        .words .level {
+            color: var(--muted);
+            font-size: 13px;
+            text-align: right;
+        }
+
+        .whatif {
+            padding: 10px 12px;
+            background: var(--accent-soft);
+            border-radius: 8px;
+        }
+
         .advisory {
             margin-top: 14px;
             padding: 10px 12px;
@@ -243,7 +312,72 @@
         const pct = (p) => `${Math.round(p * 100)}%`;
         const escape = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-        function render(r) {
+        // Strength is relative to the most influential word in this report.
+        function strength(influence, max) {
+            const share = influence / max;
+            if (share >= 0.5) return { css: "strong", label: "Strong" };
+            if (share >= 0.1) return { css: "some", label: "Some" };
+            return { css: "slight", label: "Slight" };
+        }
+
+        function renderWhy(text, r) {
+            const words = r.influential_words;
+            const name = escape(r.top.name);
+            if (!words.length) {
+                return `<section class="why"><h3>Why ${name}?</h3>
+                    <p>No single word drove this answer, so treat it with extra care.</p></section>`;
+            }
+            const max = words[0].influence;
+            const levels = new Map(words.map((w) => [w.word, strength(w.influence, max)]));
+            const report = text.split(/\s+/).map((w) => levels.has(w)
+                ? `<mark class="${levels.get(w).css}">${escape(w)}</mark>` : escape(w)).join(" ");
+            const rows = words.map((w) => `
+      <li>
+        <span class="word">${escape(w.word)}</span>
+        <span class="bar"><span style="width:${(100 * w.influence / max).toFixed(1)}%"></span></span>
+        <span class="level">${levels.get(w.word).label}</span>
+      </li>`).join("");
+            return `
+      <section class="why">
+        <h3>Why ${name}?</h3>
+        <p>The word <strong>${escape(words[0].word.toUpperCase())}</strong> did the most to
+          make the model choose ${name}. Darker highlights had more influence.</p>
+        <div class="report">${report}</div>
+        <ul class="words">${rows}</ul>
+        <p class="whatif" id="whatif">Checking the answer without this word…</p>
+        <p class="note">Each word is removed in turn to see how much the model's choice weakens.
+          This shows what the model relied on, not the cause of the defect.</p>
+      </section>`;
+        }
+
+        async function requestPrediction(text) {
+            const res = await fetch("/v1/classify", {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }),
+            });
+            return { ok: res.ok, body: await res.json() };
+        }
+
+        // Ask the model again without its most influential word: does the answer change?
+        async function renderWhatIf(text, r) {
+            const box = $("whatif");
+            if (!box) return;
+            const key = r.influential_words[0].word;
+            const rest = text.split(/\s+/).filter((w) => w !== key).join(" ");
+            if (rest.length < 3) { box.remove(); return; }  // nothing left to classify
+            try {
+                const { ok, body } = await requestPrediction(rest);
+                if (!ok) { box.remove(); return; }
+                const answer = `<strong>${escape(body.top.name)}</strong> (${pct(body.top.probability)})`;
+                const word = escape(key.toUpperCase());
+                box.innerHTML = body.top.chapter === r.top.chapter
+                    ? `Without <strong>${word}</strong>, the answer is still ${answer}.`
+                    : `Without <strong>${word}</strong>, the answer changes to ${answer}.`;
+            } catch (e) {
+                box.remove();
+            }
+        }
+
+        function render(text, r) {
             const badge = r.confident
                 ? '<span class="badge ok">Confident</span>'
                 : '<span class="badge warn">Please verify</span>';
@@ -264,6 +398,7 @@
       <div class="options">${rows}</div>
       <p class="note">${setNote} This list contains the right answer about
         ${pct(r.coverage_target)} of the time. Model ${escape(r.model_version)}.</p>
+      ${renderWhy(text, r)}
       <div class="advisory">${escape(r.advisory)}</div>`;
         }
 
@@ -273,15 +408,13 @@
             $("go").disabled = true;
             $("result").innerHTML = '<p class="note">Classifying…</p>';
             try {
-                const res = await fetch("/v1/classify", {
-                    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }),
-                });
-                const body = await res.json();
-                if (!res.ok) {
+                const { ok, body } = await requestPrediction(text);
+                if (!ok) {
                     const msg = typeof body.detail === "string" ? body.detail : "Invalid input.";
                     $("result").innerHTML = `<p class="error">${escape(msg)}</p>`;
                 } else {
-                    render(body);
+                    render(text, body);
+                    await renderWhatIf(text, body);
                 }
             } catch (e) {
                 $("result").innerHTML = '<p class="error">Could not reach the API. Is uvicorn running?</p>';

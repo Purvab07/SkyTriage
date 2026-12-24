@@ -25,4 +25,5 @@ async def root() -> dict:
 
 @app.get("/demo", include_in_schema=False)
 async def demo() -> FileResponse:
-    return FileResponse(STATIC_DIR / "demo.html")
+    # no-cache: browsers must check for a newer page instead of reusing an old copy
+    return FileResponse(STATIC_DIR / "demo.html", headers={"Cache-Control": "no-cache"})

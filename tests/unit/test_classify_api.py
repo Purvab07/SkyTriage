@@ -108,6 +108,8 @@ def test_demo_page_is_served():
     r = TestClient(app).get("/demo")
     assert r.status_code == 200
     assert "SkyTriage" in r.text and "/v1/classify" in r.text
+    assert "influential_words" in r.text  # the page explains its answer
+    assert r.headers["cache-control"] == "no-cache"
 
 
 def test_classify_endpoint_is_documented():
